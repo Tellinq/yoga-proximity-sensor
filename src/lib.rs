@@ -169,7 +169,7 @@ pub fn run_loop(args: Args) {
     let mut prev_mode = String::new();
 
     loop {
-        let mode = yoga_mode::get_current_mode(0, 1, true, &prev_mode);
+        let mode = yoga_book_modes::get_current_mode(0, 1, true, &prev_mode);
         prev_mode = mode.clone();
 
         if !is_mode_allowed(&mode, &allowed, &blacklisted) {
