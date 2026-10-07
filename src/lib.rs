@@ -1,22 +1,30 @@
+pub mod activity;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use clap::Parser;
 use log::{debug, info, LevelFilter};
 use regex::Regex;
 use tempfile::NamedTempFile;
 use std::sync::atomic::{AtomicI32, Ordering};
 use wayland_idle_listener::start_idle_listener;
+use yoga_book_modes::PostureTracker;
+use yoga_book_modes::dock::DockSensor;
+use activity::{Activity, ActivityConfig};
 
 // Configurable thresholds (in meters)
 const WAKE_THRESHOLD: f64 = 0.50;
 const AWAY_THRESHOLD: f64 = 1.75;
 const DIM_WAIT: u64 = 5;
 const SCREEN_OFF_WAIT: u64 = 10;
+/// Seconds without input before the compositor reports idle. Hardware activity counts for as
+/// long, so both kinds of activity behave alike.
+const IDLE_TIMEOUT: u32 = 5;
 
 #[derive(Debug, Clone)]
 pub struct ProxSensor {
@@ -69,6 +77,22 @@ pub struct Args {
 
     #[arg(long, action)]
     pub test: bool,
+
+    /// Degrees the hinge has to move to count as activity.
+    #[arg(long, default_value_t = 10.0)]
+    pub hinge_threshold: f64,
+
+    /// Don't count moving the hinge as activity.
+    #[arg(long)]
+    pub no_hinge_activity: bool,
+
+    /// Don't count docking, moving or detaching the keyboard as activity.
+    #[arg(long)]
+    pub no_dock_activity: bool,
+
+    /// Don't count posture changes (e.g. Laptop to Tent) as activity.
+    #[arg(long)]
+    pub no_mode_activity: bool,
 }
 
 /// Check if mode matches any pattern in list (supports '*' as wildcard).
@@ -160,17 +184,30 @@ pub fn run_loop(args: Args) {
     let idle_path = idle_file.path().to_path_buf();
     let idle_state = Arc::new(AtomicI32::new(0));
     let idle_state_clone = idle_state.clone();
-    start_idle_listener(5, move |is_idled| {
+    start_idle_listener(IDLE_TIMEOUT, move |is_idled| {
         idle_state_clone.store(if is_idled { 1 } else { 0 }, Ordering::Relaxed);
     });
 
     let mut last_near_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
     let mut away_state = 0;
-    let mut prev_mode = String::new();
+    let mut posture = PostureTracker::new(0, 1).keep_unknown(true);
+    let mut dock = DockSensor::new(None);
+    let mut activity = Activity::new(ActivityConfig {
+        hinge_threshold: (!args.no_hinge_activity).then_some(args.hinge_threshold),
+        dock: !args.no_dock_activity,
+        mode: !args.no_mode_activity,
+    });
+    let mut last_activity: Option<Instant> = None;
 
     loop {
-        let mode = yoga_book_modes::get_current_mode(0, 1, true, &prev_mode);
-        prev_mode = mode.clone();
+        let hinge = posture.hinge_angle();
+        let mode = hinge.and_then(|angle| posture.update_with_hinge(angle)).map(str::to_string);
+        // Checked in every mode, so returning to an allowed one counts too.
+        if let Some(change) = activity.check(hinge, dock.read(), mode.as_deref()) {
+            info!("Activity: {}", change);
+            last_activity = Some(Instant::now());
+        }
+        let mode = mode.unwrap_or_else(|| "Unknown".to_string());
 
         if !is_mode_allowed(&mode, &allowed, &blacklisted) {
             debug!("Mode '{}' not allowed; skipping", mode);
@@ -195,7 +232,8 @@ pub fn run_loop(args: Args) {
             !(prox0 == 0 && distance >= AWAY_THRESHOLD)
         };
 
-        if near || idle_state == 0 {
+        let active = last_activity.is_some_and(|at| at.elapsed() < Duration::from_secs(IDLE_TIMEOUT.into()));
+        if near || idle_state == 0 || active {
             last_near_time = now;
             if away_state > 0 {
                 restore_backlights().ok();
