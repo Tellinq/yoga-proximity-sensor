@@ -190,7 +190,9 @@ pub fn run_loop(args: Args) {
 
     let mut last_near_time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
     let mut away_state = 0;
-    let mut posture = PostureTracker::new(0, 1).keep_unknown(true);
+    // Unknown readings show up briefly while moving between postures; hold the last posture
+    // through them, but not indefinitely, so a posture the sensors can't place doesn't stick.
+    let mut posture = PostureTracker::new(0, 1).keep_unknown_for(Duration::from_secs(3));
     let mut dock = DockSensor::new(None);
     let mut activity = Activity::new(ActivityConfig {
         hinge_threshold: (!args.no_hinge_activity).then_some(args.hinge_threshold),
