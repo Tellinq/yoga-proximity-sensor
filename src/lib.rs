@@ -1,9 +1,9 @@
 pub mod activity;
 
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -180,7 +180,7 @@ pub fn run_loop(args: Args) {
     let sensor = ProxSensor::detect().expect("No proximity sensor found");
 
     // Start idle monitor (spawn wayland-idle-listener)
-    let mut idle_file = NamedTempFile::new().unwrap();
+    let idle_file = NamedTempFile::new().unwrap();
     let idle_path = idle_file.path().to_path_buf();
     let idle_state = Arc::new(AtomicI32::new(0));
     let idle_state_clone = idle_state.clone();
@@ -222,7 +222,7 @@ pub fn run_loop(args: Args) {
         // let idle_state: i32 = idle_content.trim().split('=').nth(1).unwrap_or("0").parse().unwrap_or(0);
         let idle_state = idle_state.load(Ordering::Relaxed);
 
-        let (prox0, prox1, scale1, attention) = sensor.read().unwrap_or((0, 0.0, 1.0, 0));
+        let (prox0, prox1, scale1, _attention) = sensor.read().unwrap_or((0, 0.0, 1.0, 0));
         let distance = ProxSensor::compute_distance(prox1, scale1);
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
 
