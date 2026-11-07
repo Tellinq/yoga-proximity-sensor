@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use log::{debug, info, LevelFilter};
 use regex::Regex;
 use tempfile::NamedTempFile;
@@ -93,6 +93,36 @@ pub struct Args {
     /// Don't count posture changes (e.g. Laptop to Tent) as activity.
     #[arg(long)]
     pub no_mode_activity: bool,
+
+    /// Compositor whose screens to turn off; auto detects it from the session.
+    #[arg(long, value_enum, default_value_t = Backend::Auto)]
+    pub backend: Backend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Backend {
+    Auto,
+    /// niri, with the ii Quickshell lock screen
+    Niri,
+    /// KDE Plasma (KWin)
+    Kde,
+}
+
+impl Backend {
+    pub fn detect() -> Backend {
+        // XDG_CURRENT_DESKTOP first: the systemd user environment can keep a stale NIRI_SOCKET
+        // from an earlier niri session.
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+        if desktop.split(':').any(|d| d == "kde") {
+            Backend::Kde
+        } else if desktop.split(':').any(|d| d == "niri") || std::env::var_os("NIRI_SOCKET").is_some() {
+            Backend::Niri
+        } else if std::env::var_os("KDE_FULL_SESSION").is_some() {
+            Backend::Kde
+        } else {
+            Backend::Niri
+        }
+    }
 }
 
 /// Check if mode matches any pattern in list (supports '*' as wildcard).
@@ -154,16 +184,30 @@ pub fn restore_backlights() -> Result<(), io::Error> {
 }
 
 /// Turn off/on screens and lock (ports turn_off_screen, turn_on_screen, lock_screen).
-pub fn turn_off_screen() {
-    Command::new("niri").arg("msg").arg("action").arg("power-off-monitors").output().ok();
+pub fn turn_off_screen(backend: Backend) {
+    match backend {
+        Backend::Kde => Command::new("kscreen-doctor").arg("--dpms").arg("off").output().ok(),
+        _ => Command::new("niri").arg("msg").arg("action").arg("power-off-monitors").output().ok(),
+    };
 }
 
-pub fn turn_on_screen() {
-    Command::new("niri").arg("msg").arg("action").arg("power-on-monitors").output().ok();
+pub fn turn_on_screen(backend: Backend) {
+    match backend {
+        Backend::Kde => Command::new("kscreen-doctor").arg("--dpms").arg("on").output().ok(),
+        _ => Command::new("niri").arg("msg").arg("action").arg("power-on-monitors").output().ok(),
+    };
 }
 
-pub fn lock_screen() {
-    Command::new("qs").arg("-c").arg("ii").arg("ipc").arg("call").arg("lock").arg("activate").output().ok();
+pub fn lock_screen(backend: Backend) {
+    match backend {
+        // Through D-Bus rather than `loginctl lock-session`, which needs a session and a
+        // systemd user service has none.
+        Backend::Kde => Command::new("busctl")
+            .args(["--user", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver", "Lock"])
+            .output()
+            .ok(),
+        _ => Command::new("qs").arg("-c").arg("ii").arg("ipc").arg("call").arg("lock").arg("activate").output().ok(),
+    };
 }
 
 /// Main polling loop (ports main_loop).
@@ -178,6 +222,8 @@ pub fn run_loop(args: Args) {
     let blacklisted: Vec<String> = args.blacklist_modes.map(|s| s.split(',').map(|p| p.trim().to_string()).collect()).unwrap_or_default();
 
     let sensor = ProxSensor::detect().expect("No proximity sensor found");
+    let backend = if args.backend == Backend::Auto { Backend::detect() } else { args.backend };
+    info!("Backend: {:?}", backend);
 
     // Start idle monitor (spawn wayland-idle-listener)
     let idle_file = NamedTempFile::new().unwrap();
@@ -242,7 +288,7 @@ pub fn run_loop(args: Args) {
             }
             if away_state > 1 {
                 debug!("Turning screen back on");
-                turn_on_screen();
+                turn_on_screen(backend);
             }
             away_state = 0;
         } else if idle_state == 1 {
@@ -256,12 +302,12 @@ pub fn run_loop(args: Args) {
             }
             if away_for >= SCREEN_OFF_WAIT && away_state == 1 {
                 debug!("Turning off screen (away {}s)", away_for);
-                turn_off_screen();
+                turn_off_screen(backend);
                 away_state = 2;
             }
             if away_for >= SCREEN_OFF_WAIT + 5 && away_state == 2 {
                 debug!("Locking screen (away {}s)", away_for);
-                lock_screen();
+                lock_screen(backend);
                 away_state = 3;
             }
         }
