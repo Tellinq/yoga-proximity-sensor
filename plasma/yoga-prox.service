@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 After=plasma-core.target
 
 [Service]
-ExecStart=%h/.config/niri/scripts/prox --allowed-modes Laptop:Propped,Laptop:Clamshell,Stand,Book:*,Tablet:Canvas --blacklist-modes Laptop:Closed,Tent,Tablet:Flat:* --log-level INFO
+ExecStart=%h/.config/niri/scripts/prox --log-level INFO
 Restart=on-failure
 RestartSec=2
 

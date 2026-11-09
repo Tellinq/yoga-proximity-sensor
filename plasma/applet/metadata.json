@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Tellinq"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Shows whether the Yoga Book's proximity sensor sees you, and sets when to dim, turn off and lock the displays",
+        "EnabledByDefault": true,
+        "Icon": "user-online",
+        "Id": "dev.tellinq.yogaprox",
+        "License": "MIT",
+        "Name": "Proximity Sensor",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "Hardware"
+}
